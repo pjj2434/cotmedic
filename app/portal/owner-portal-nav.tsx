@@ -7,6 +7,7 @@ import {
   Building2,
   ClipboardCheck,
   ClipboardList,
+  FileSearch,
   Database,
   LayoutDashboard,
   LogOut,
@@ -44,6 +45,7 @@ const ownerNavItems: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/portal/work-orders", label: "Work Orders", icon: ClipboardList },
   { href: "/portal/checklist", label: "Checklist", icon: ClipboardCheck },
   { href: "/portal/analytics", label: "Analytics", icon: BarChart3 },
+  { href: "/portal/reports", label: "Reports", icon: FileSearch },
   { href: "/portal/settings/password", label: "Settings", icon: Settings },
 ];
 

@@ -106,6 +106,9 @@ export function printWorkOrderContent(
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
+    .report-print-sheet .report-data-table.report-compact { font-size: 9.5px !important; line-height: 1.25 !important; }
+    .report-print-sheet .report-data-table.report-compact th,
+    .report-print-sheet .report-data-table.report-compact td { padding: 2px 5px !important; }
     .report-print-sheet .report-grid-table {
       width: 100% !important;
       font-size: 11px !important;

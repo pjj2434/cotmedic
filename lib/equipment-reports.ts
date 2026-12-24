@@ -12,6 +12,8 @@ export type EquipmentHistoryRow = {
   serial: string;
   /** Ambulance (cot) or bus (lift) unit identifier. */
   unit: string;
+  make: string;
+  model: string;
   createdAt: string;
 };
 
@@ -72,6 +74,8 @@ export function rowFromWorkOrder(input: {
     locationName: input.customerName?.trim() || "—",
     serial: fields.serial,
     unit: fields.ambulance,
+    make: fields.make,
+    model: fields.model,
     createdAt: input.createdAt,
   };
 }
@@ -86,10 +90,14 @@ export function rowFromChecklist(input: {
   workDateIso?: string;
 }): EquipmentHistoryRow {
   let serial = "";
+  let make = "";
+  let model = "";
   let dateIso = input.workDateIso?.trim() || "";
   try {
     const data = JSON.parse(input.formData) as Record<string, unknown>;
     serial = typeof data.serialNumber === "string" ? data.serialNumber.trim() : "";
+    make = typeof data.productName === "string" ? data.productName.trim() : "";
+    model = typeof data.modelNumber === "string" ? data.modelNumber.trim() : "";
     if (!dateIso) dateIso = parseWorkOrderDateToIso(data.dateOfService);
   } catch {
     /* ignore */
@@ -104,6 +112,8 @@ export function rowFromChecklist(input: {
     locationName: input.customerName?.trim() || "—",
     serial,
     unit: "",
+    make,
+    model,
     createdAt: input.createdAt,
   };
 }
@@ -170,4 +180,196 @@ export function buildEquipmentInventory(history: EquipmentHistoryRow[]): Equipme
     if (serial !== 0) return serial;
     return a.unit.localeCompare(b.unit);
   });
+}
+
+export type AgreementUnit = {
+  key: string;
+  locationName: string;
+  serial: string;
+  unit: string;
+  /** Distinct service dates (YYYY-MM-DD) inside the chosen range, oldest first. */
+  serviceDates: string[];
+};
+
+export type AgreementModelGroup = {
+  make: string;
+  model: string;
+  units: AgreementUnit[];
+};
+
+export type AgreementBrandSection = {
+  brand: "cot" | "lift";
+  label: string;
+  modelGroups: AgreementModelGroup[];
+  unitCount: number;
+};
+
+/** A record that can't be placed in the main list; shown at the bottom for review. */
+export type AgreementIncompleteRecord = {
+  key: string;
+  brand: "cot" | "lift";
+  make: string;
+  model: string;
+  serial: string;
+  unit: string;
+  dateIso: string;
+  issue: "No date" | "No serial / unit ID";
+};
+
+export type AgreementAudit = {
+  sections: AgreementBrandSection[];
+  incomplete: AgreementIncompleteRecord[];
+};
+
+function cmpText(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
+/**
+ * Equipment seen in [fromIso, toIso] (inclusive, YYYY-MM-DD), grouped for display:
+ * brand → make/model → unit (serial).
+ */
+export function buildAgreementAudit(
+  history: EquipmentHistoryRow[],
+  fromIso: string,
+  toIso: string
+): AgreementAudit {
+  const incomplete = new Map<string, AgreementIncompleteRecord>();
+
+  type Acc = { brand: "cot" | "lift"; unit: AgreementUnit; make: string; model: string };
+  const units = new Map<string, Acc>();
+
+  for (const row of history) {
+    const noDate = !row.dateIso;
+    const noId = !row.serial.trim() && !row.unit.trim();
+    if (!noDate && ((fromIso && row.dateIso < fromIso) || (toIso && row.dateIso > toIso))) {
+      continue;
+    }
+    if (noDate || noId) {
+      if (noDate && noId) continue; // nothing identifiable and no date: not useful
+      const rec: AgreementIncompleteRecord = {
+        key: "",
+        brand: row.brand,
+        make: row.make.trim(),
+        model: row.model.trim(),
+        serial: row.serial.trim(),
+        unit: row.unit.trim(),
+        dateIso: row.dateIso,
+        issue: noDate ? "No date" : "No serial / unit ID",
+      };
+      rec.key = [
+        rec.brand,
+        normalizeKeyPart(rec.make),
+        normalizeKeyPart(rec.model),
+        normalizeKeyPart(rec.serial),
+        normalizeKeyPart(rec.unit),
+        rec.dateIso,
+        rec.issue,
+      ].join("|");
+      incomplete.set(rec.key, rec);
+      continue;
+    }
+
+    const key = [
+      row.brand,
+      row.locationId,
+      normalizeKeyPart(row.serial) || `unit:${normalizeKeyPart(row.unit)}`,
+    ].join("|");
+    let acc = units.get(key);
+    if (!acc) {
+      acc = {
+        brand: row.brand,
+        make: "",
+        model: "",
+        unit: {
+          key,
+          locationName: row.locationName,
+          serial: row.serial,
+          unit: row.unit,
+          serviceDates: [],
+        },
+      };
+      units.set(key, acc);
+    }
+    if (!acc.make && row.make.trim()) acc.make = row.make.trim();
+    if (!acc.model && row.model.trim()) acc.model = row.model.trim();
+    if (!acc.unit.serial.trim() && row.serial.trim()) acc.unit.serial = row.serial;
+    if (!acc.unit.unit.trim() && row.unit.trim()) acc.unit.unit = row.unit;
+    if (!acc.unit.serviceDates.includes(row.dateIso)) acc.unit.serviceDates.push(row.dateIso);
+  }
+
+  const sections: AgreementBrandSection[] = [];
+  for (const [brand, label] of [
+    ["cot", "Cots / stretchers"],
+    ["lift", "Lifts"],
+  ] as const) {
+    const groups = new Map<string, AgreementModelGroup>();
+    let unitCount = 0;
+
+    for (const acc of units.values()) {
+      if (acc.brand !== brand) continue;
+      acc.unit.serviceDates.sort();
+      unitCount += 1;
+      const gKey = `${normalizeKeyPart(acc.make)}|${normalizeKeyPart(acc.model)}`;
+      let group = groups.get(gKey);
+      if (!group) {
+        group = { make: acc.make, model: acc.model, units: [] };
+        groups.set(gKey, group);
+      }
+      group.units.push(acc.unit);
+    }
+
+    const modelGroups = [...groups.values()].sort(
+      (a, b) =>
+        // Unknown make/model last
+        Number(!a.make && !a.model) - Number(!b.make && !b.model) ||
+        cmpText(a.make, b.make) ||
+        cmpText(a.model, b.model)
+    );
+    for (const g of modelGroups) {
+      g.units.sort((a, b) => cmpText(a.serial, b.serial) || cmpText(a.unit, b.unit));
+    }
+    sections.push({ brand, label, modelGroups, unitCount });
+  }
+
+  const incompleteList = [...incomplete.values()].sort(
+    (a, b) =>
+      a.issue.localeCompare(b.issue) ||
+      a.brand.localeCompare(b.brand) ||
+      cmpText(a.make, b.make) ||
+      cmpText(a.model, b.model) ||
+      cmpText(a.serial, b.serial)
+  );
+
+  return { sections, incomplete: incompleteList };
+}
+
+export type AgreementLocationAudit = AgreementAudit & {
+  locationId: string;
+  locationName: string;
+  unitCount: number;
+};
+
+/** One audit per location (locations with no equipment in range are omitted). */
+export function buildAgreementAuditByLocation(
+  history: EquipmentHistoryRow[],
+  fromIso: string,
+  toIso: string
+): { locations: AgreementLocationAudit[] } {
+  const byLocation = new Map<string, { name: string; rows: EquipmentHistoryRow[] }>();
+  for (const row of history) {
+    const entry = byLocation.get(row.locationId);
+    if (entry) entry.rows.push(row);
+    else byLocation.set(row.locationId, { name: row.locationName, rows: [row] });
+  }
+
+  const locations: AgreementLocationAudit[] = [];
+  for (const [locationId, { name, rows }] of byLocation) {
+    const audit = buildAgreementAudit(rows, fromIso, toIso);
+    const unitCount = audit.sections.reduce((n, s) => n + s.unitCount, 0);
+    if (unitCount === 0 && audit.incomplete.length === 0) continue;
+    locations.push({ ...audit, locationId, locationName: name, unitCount });
+  }
+  locations.sort((a, b) => cmpText(a.locationName, b.locationName));
+  return { locations };
 }

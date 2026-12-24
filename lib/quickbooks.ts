@@ -347,7 +347,7 @@ export async function fetchQuickBooksClientSnapshot(): Promise<QuickBooksSyncSna
       quickbooksCustomerId: String(c.Id),
       name: customerDisplayName(c),
       balanceCents: parseMoneyToCents(c.Balance),
-      active: c.Active !== false,
+      active: true,
       notes: parseQuickBooksCustomerNotes(c),
       ...parseQuickBooksCustomerBilling(c),
     });

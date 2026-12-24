@@ -11,6 +11,11 @@ export const OWNER_PORTAL_PAGES = [
     keywords: "pm preventative maintenance pass fail inspection",
   },
   { href: "/portal/analytics", label: "Analytics", keywords: "metrics charts stats" },
+  {
+    href: "/portal/reports",
+    label: "Reports",
+    keywords: "agreement audit report extra work visits serial make model contract cots lifts stretchers",
+  },
 
   { href: "/portal/settings/password", label: "Settings", keywords: "password account security" },
 ] as const;
